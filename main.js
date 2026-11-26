@@ -197,7 +197,7 @@ const CONFIG = {
     },
     // CUTIS: Excel de cross docking que llega por correo ("CROSSDOKING ISDIN - <fecha>.xlsx"), una columna
     // por punto de venta (C.O.) con su OC. Cada punto es un pedido. Ver cutis_motor.js.
-    // El destino SAP de cada punto sale de Destinatarios: Id_origen = SOLICITANTE y Cruce_cliente = C.O.
+    // El destino SAP y el nombre de cada punto salen de Destinatarios: Id_origen = SOLICITANTE y Cruce_cliente = C.O.
     "CUTIS": {
       FOLDER_ID: "", // PENDIENTE: carpeta de producción donde se dejan los Excel de Cutis
       PROCESSED_FOLDER_ID: "1dMqDRf92i5qgjUnEwvgM7qO1931YUu6z",
@@ -210,34 +210,6 @@ const CONFIG = {
         ORG_VENTAS: "Z011",
         CANAL: "10",
         SECTOR: "00"
-      },
-      // Puntos de venta (C.O.) según la tabla del correo de Cutis. El Excel solo trae el código; el nombre
-      // sirve para mostrarlo en el asistente y en el correo. Un C.O. nuevo se agrega aquí y en Destinatarios.
-      PUNTOS_VENTA: {
-        "001": { nombre: "CDL Cali", ciudad: "CALI" },
-        "002": { nombre: "Norte", ciudad: "CALI" },
-        "005": { nombre: "Sur", ciudad: "CALI" },
-        "006": { nombre: "Cosmocentro", ciudad: "CALI" },
-        "007": { nombre: "Popayán 1 (Campanario)", ciudad: "POPAYAN" },
-        "008": { nombre: "Holguines", ciudad: "CALI" },
-        "009": { nombre: "Palmira Centro", ciudad: "PALMIRA" },
-        "010": { nombre: "Popayán 2 (Terraplaza)", ciudad: "POPAYAN" },
-        "011": { nombre: "Palmetto", ciudad: "CALI" },
-        "012": { nombre: "Chipichape 1", ciudad: "CALI" },
-        "013": { nombre: "Tuluá", ciudad: "TULUA" },
-        "014": { nombre: "Unicentro Oasis", ciudad: "CALI" },
-        "015": { nombre: "Chipichape 2", ciudad: "CALI" },
-        "016": { nombre: "Palmira Llanogrande", ciudad: "PALMIRA" },
-        "020": { nombre: "Jardín Plaza", ciudad: "CALI" },
-        "022": { nombre: "Contact Center", ciudad: "CALI" },
-        "024": { nombre: "Único", ciudad: "CALI" },
-        "026": { nombre: "Unicentro 2", ciudad: "CALI" },
-        "027": { nombre: "Jamundí", ciudad: "JAMUNDI" },
-        "028": { nombre: "Buga Plaza", ciudad: "BUGA" },
-        "029": { nombre: "Pereira", ciudad: "PEREIRA" },
-        "031": { nombre: "Único Dosquebradas", ciudad: "DOSQUEBRADAS" },
-        "032": { nombre: "Único Yumbo", ciudad: "YUMBO" },
-        "036": { nombre: "Popayán Centro", ciudad: "POPAYAN" }
       }
     }
   }

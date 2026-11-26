@@ -12,7 +12,8 @@
  *   - Fila de arriba de los encabezados: la OC de cada punto (p. ej. "OCC-860"), a veces resaltada.
  *   - Primera fila: totales por punto (no se usa).
  *   - Debajo: una fila por producto con las unidades de cada punto.
- *   El Excel no trae el nombre del punto: sale de CONFIG.CLIENTES.CUTIS.PUNTOS_VENTA (tabla del correo).
+ *   El Excel no trae el nombre del punto: sale de la hoja Destinatarios (Nombre_destino de la fila con
+ *   Cruce_cliente = C.O.). Un punto nuevo solo se agrega en Destinatarios.
  *
  * REGLA DE NEGOCIO
  *   - Cada punto de venta (C.O.) con unidades es un pedido: su OC, su consecutivo, su fila en CONSOLIDADO
@@ -143,7 +144,6 @@ function cutis_armarPedidos_(tablas, ctx) {
   const errores = [];
   const yaProcesados = [];
   const archivoDeClave = {};
-  const nombres = ctx.configCli.PUNTOS_VENTA || {};
 
   tablas.forEach(t => {
     // Cuadre: la suma de los puntos debe ser igual a la columna Total de cada producto.
@@ -156,17 +156,22 @@ function cutis_armarPedidos_(tablas, ctx) {
     t.tabla.puntos.forEach(p => {
       const filas = t.tabla.filas.filter(f => f.cantidades[p.co] > 0);
       if (filas.length === 0) return; // punto sin unidades en esta orden
-      const nombre = nombres[p.co] ? nombres[p.co].nombre : `C.O. ${p.co}`;
-      const etiqueta = `${p.oc || "SIN OC"} · ${p.co} ${nombre}`;
+      // Destino y nombre del punto: fila de Cutis en Destinatarios con Cruce_cliente = C.O. (acepta "002" o 2).
+      // Sin esa fila (o sin ciudad) el punto queda pendiente y el asistente pide el Id_destino.
+      const filaDestino = ctx.destinos.find(d => cutis_normalizarCo_(d.cruce) === p.co) || null;
+      const destino = filaDestino && filaDestino.ciudad ? filaDestino : null;
+      const nombre = filaDestino && filaDestino.nombreDestino ? filaDestino.nombreDestino : `C.O. ${p.co}`;
+      const punto = `C.O. ${p.co}` + (filaDestino && filaDestino.nombreDestino ? ` ${filaDestino.nombreDestino}` : "");
+      const etiqueta = `${p.oc || "SIN OC"} · ${punto}`;
 
       const numOc = cutis_numeroOc_(p.oc);
       if (!numOc) {
-        errores.push(`${t.archivoNombre}: el punto ${p.co} ${nombre} tiene unidades pero no tiene número de OC en la fila de arriba del encabezado.`);
+        errores.push(`${t.archivoNombre}: el punto ${punto} tiene unidades pero no tiene número de OC en la fila de arriba del encabezado.`);
         return;
       }
       const clave = `${p.co}|${numOc}`;
       if (archivoDeClave[clave]) {
-        errores.push(`${t.archivoNombre}: la OC ${p.oc} del punto ${p.co} ${nombre} ya viene en otro archivo de la carpeta. Deje solo uno.`);
+        errores.push(`${t.archivoNombre}: la OC ${p.oc} del punto ${punto} ya viene en otro archivo de la carpeta. Deje solo uno.`);
         return;
       }
       if (ctx.registrados.has(clave)) {
@@ -175,8 +180,6 @@ function cutis_armarPedidos_(tablas, ctx) {
       }
       archivoDeClave[clave] = t.archivoId;
 
-      // Destino: fila de Cutis en Destinatarios con Cruce_cliente = C.O. (acepta "002" o 2) y con ciudad
-      const destino = ctx.destinos.find(d => cutis_normalizarCo_(d.cruce) === p.co && d.ciudad) || null;
       const pedidoId = `${numOc}-${p.co}`;
       pedidosExtraidos.push({
         Pedido_ID: pedidoId,

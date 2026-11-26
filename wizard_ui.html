@@ -250,7 +250,9 @@
       fnGuardar: 'guardarDefinitivoCUTIS',
       // Punto de venta sin destino en Destinatarios: se pide el Id_destino (una vez por C.O.)
       fnResolverDestino: 'cutis_resolverDestinoPorId',
-      pideTextoDestino: false
+      pideTextoDestino: false,
+      // El Excel no trae fecha de entrega: se propone hoy + 5 días
+      diasEntrega: 5
     },
     CEN: {
       titulo: 'Pedidos CEN (Portal Carvajal)',
@@ -930,7 +932,9 @@
     document.getElementById('wizard-titulo-fechas').innerText = `${stepCounter++}. Programe las fechas de entrega`;
     document.getElementById('wizard-lista-pedidos').innerHTML = wizardState.payloadActual.pedidosExtraidos.map(p => {
       // Si el motor trae la fecha límite del cliente en formato yyyy-MM-dd (Falabella: Fecha fin recepción), se propone esa
-      let fechaIso = wizardState.config.usarFechaEntregaOC && /^\d{4}-\d{2}-\d{2}$/.test(p.Fecha_Entrega || '') ? p.Fecha_Entrega : new Date(Date.now() + 604800000).toISOString().split('T')[0];
+      // Si no, hoy + diasEntrega del cliente (7 por defecto; Cutis usa 5)
+      const diasEntrega = wizardState.config.diasEntrega || 7;
+      let fechaIso = wizardState.config.usarFechaEntregaOC && /^\d{4}-\d{2}-\d{2}$/.test(p.Fecha_Entrega || '') ? p.Fecha_Entrega : new Date(Date.now() + diasEntrega * 86400000).toISOString().split('T')[0];
       return `
       <div class="bg-white p-4 rounded-lg border border-gray-200 shadow-sm">
         <p class="font-bold text-isdin-black mb-3">Orden: ${p.Etiqueta || p.Pedido_ID} <span class="text-xs font-normal text-gray-400">(${p.Destinatario})</span></p>
