@@ -232,6 +232,26 @@
       // La fecha de entrega propuesta es la "Fecha fin recepción" de la OC (no hoy + 7 días)
       usarFechaEntregaOC: true
     },
+    CUTIS: {
+      titulo: 'Pedidos CUTIS',
+      tituloInicio: 'Integración de Órdenes (Cutis - Cross docking)',
+      textoInicio: 'Haga clic en el botón para leer los Excel de cross docking de Cutis. Cada punto de venta (C.O.) se registra como un pedido aparte con su propia OC.',
+      textoBotonInicio: 'Buscar órdenes Cutis',
+      textoCargando: 'Leyendo órdenes de Cutis por punto de venta...',
+      tituloSinResultados: 'Carpeta al día',
+      textoSinResultados: 'No hay órdenes nuevas de Cutis o ya fueron procesadas.',
+      etiquetaCodigo: 'EAN',
+      textoOmitir: 'Se eliminará de TODOS los puntos de venta de las órdenes de Cutis actuales.',
+      textoGuardando: 'Generando CSV de Cutis y notificando a la KAM...',
+      tituloExito: '¡Proceso Cutis Completado!',
+      prefijoError: 'Error procesando Cutis: ',
+      colorAccent: '#0083B8',
+      fnPreAnalizar: 'preAnalizarCUTIS',
+      fnGuardar: 'guardarDefinitivoCUTIS',
+      // Punto de venta sin destino en Destinatarios: se pide el Id_destino (una vez por C.O.)
+      fnResolverDestino: 'cutis_resolverDestinoPorId',
+      pideTextoDestino: false
+    },
     CEN: {
       titulo: 'Pedidos CEN (Portal Carvajal)',
       tituloInicio: 'Integración de Órdenes Consolidadas (CEN)',
@@ -471,7 +491,7 @@
     const resto = pendientes.filter(p => !grupo.includes(p));
     const descripcion = pedido.Lugar_Entrega_Id !== undefined
       ? `El lugar de entrega <b>${pedido.Lugar_Entrega_Id || 'sin ID'}${pedido.Lugar_Entrega_Nombre ? ' (' + pedido.Lugar_Entrega_Nombre + ')' : ''}</b> de ${grupo.length} pedido(s) no está en Destinatarios.
-         <br><span class="text-xs">Agréguelo en la hoja Destinatarios (Cruce_cliente = ID lugar de entrega) o escriba un Id_destino que ya exista para el cliente.</span>`
+         <br><span class="text-xs">Agréguelo en la hoja Destinatarios (Cruce_cliente = código del lugar de entrega o del punto de venta) o escriba un Id_destino que ya exista para el cliente.</span>`
       : `La orden <b>${pedido.Etiqueta || pedido.Pedido_ID}</b> no coincide con ningún destino del cliente en Destinatarios.`;
     Swal.fire({
       icon: 'warning',
