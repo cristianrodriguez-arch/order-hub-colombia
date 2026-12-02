@@ -242,6 +242,8 @@ function medipiel_guardarDefinitivoSinBloqueo_(datosFormulario) {
   // 5. Mapeo de datos para CSV y CONSOLIDADO
   const pedidosCsv = [];
   let filasConsolidado = [];
+  const trazasConsolidado = []; // trazabilidad (W:Z), una por fila de filasConsolidado
+  const cacheTraza = {};
   const pedidosValidos = new Set();
   let primerConsecutivoGenerado = null; 
   const mapaNombresArchivos = {}; 
@@ -307,6 +309,7 @@ function medipiel_guardarDefinitivoSinBloqueo_(datosFormulario) {
         mapaNombresArchivos[p.Archivo_ID] = nombreArchivoSap_(`Pedido_${idGenerado}.pdf`);
       }
 
+      trazasConsolidado.push(trazabilidadFila_(medipiel_parseDateEs_(p.Pedido_Fecha) || p.Pedido_Fecha, p.Archivo_ID, cacheTraza));
       filasConsolidado.push(medipiel_createRowArray_(headerMapConsolidado, {
         "Id": idGenerado,
         "Orden De Compra": p.Pedido_ID,
@@ -347,15 +350,20 @@ function medipiel_guardarDefinitivoSinBloqueo_(datosFormulario) {
   }
 
   // 7. Escribir en la hoja CONSOLIDADO. Si falla, se retira el CSV para no dejar un archivo huérfano.
+  let primeraFilaConsolidado = 0;
   try {
     if (filasConsolidado.length > 0) {
-      shConsolidado.getRange(shConsolidado.getLastRow() + 1, 1, filasConsolidado.length, numColsConsolidado).setValues(filasConsolidado);
+      primeraFilaConsolidado = shConsolidado.getLastRow() + 1;
+      shConsolidado.getRange(primeraFilaConsolidado, 1, filasConsolidado.length, numColsConsolidado).setValues(filasConsolidado);
       SpreadsheetApp.flush();
     }
   } catch (errSheets) {
     try { archivoCsv.setTrashed(true); } catch (ignore) {}
     throw new Error("Fallo al escribir en la Base de Datos (Consolidado); el CSV se envió a la papelera: " + errSheets.message);
   }
+
+  // 7b. Trazabilidad (W:Z), antes de mover los PDF para leer su fecha de cargue
+  const avisoTraza = primeraFilaConsolidado ? escribirTrazabilidad_(shConsolidado, primeraFilaConsolidado, trazasConsolidado) : "";
 
   // 8. Traslado y renombrado de PDFs procesados en Google Drive
   const folderDestinoId = configCli.PROCESSED_FOLDER_ID;
@@ -547,7 +555,7 @@ function medipiel_guardarDefinitivoSinBloqueo_(datosFormulario) {
   }
 
   return {
-    mensaje: `¡Éxito! Se consolidaron los datos, se guardó el CSV y se notificó al KAM.`,
+    mensaje: `¡Éxito! Se consolidaron los datos, se guardó el CSV y se notificó al KAM.` + (avisoTraza ? ` AVISO: ${avisoTraza}` : ""),
     csvData: Utilities.base64Encode(csvString).replace(/[\r\n]/g, ""), 
     fileName: csvFileName
   };

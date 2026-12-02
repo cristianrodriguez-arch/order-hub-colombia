@@ -34,7 +34,7 @@
  * =========================================================================================
  */
 
-/** Con más productos que esto, el correo a la KAM muestra solo el resumen por punto. */
+/** Con más posiciones que esto (sumando todos los puntos), el correo a la KAM muestra solo el resumen de cada punto. */
 const CUTIS_MAX_PRODUCTOS_DETALLE_CORREO = 150;
 
 /**
@@ -372,15 +372,22 @@ function cutis_guardarSinBloqueo_(paquete) {
   } catch (e) {
     throw new Error("No se pudo guardar el CSV en Drive (no se registró nada en CONSOLIDADO): " + e.message);
   }
+  let primera;
   try {
-    sh.getRange(sh.getLastRow() + 1, 1, filas.length, filas[0].length).setValues(filas);
+    primera = sh.getLastRow() + 1;
+    sh.getRange(primera, 1, filas.length, filas[0].length).setValues(filas);
     SpreadsheetApp.flush();
   } catch (e) {
     try { archivoCsv.setTrashed(true); } catch (ignore) {}
     throw new Error("Fallo al escribir en CONSOLIDADO; el CSV se envió a la papelera: " + e.message);
   }
 
+  // Trazabilidad (W:Z). En Cutis la fecha de la OC es la del nombre del archivo.
+  const cacheTraza = {};
+  const avisoTraza = escribirTrazabilidad_(sh, primera, registradosAhora.map(p => trazabilidadFila_(p.Fecha_Pedido, p.Archivo_Id, cacheTraza)));
+
   const avisos = falabella_moverArchivos_(registradosAhora, idPorPedido, configCli);
+  if (avisoTraza) avisos.push(avisoTraza);
   if (paquete.notificarKAM !== false) {
     try {
       cutis_enviarCorreoKam_(registradosAhora, lineasPorPedido, idPorPedido, kam, configCli);
@@ -400,66 +407,82 @@ function cutis_guardarSinBloqueo_(paquete) {
 }
 
 /**
- * Correo a la KAM: tabla con un renglón por punto (OC, unidades, valor OK y back order), los productos
- * no cruzados, y el detalle por producto sumando todos los puntos (si son pocos productos).
+ * Correo a la KAM con el formato del de CEN (Bella Piel): un bloque por pedido (punto de venta) con su estado
+ * (Completada / Contiene Back Orders / EANs No Cruzados), la alerta de EAN no cruzados, el detalle por producto
+ * y el valor OK y en back order. Si el envío pasa de CUTIS_MAX_PRODUCTOS_DETALLE_CORREO posiciones en total,
+ * cada bloque muestra solo su resumen (como Falabella), porque Gmail limita el tamaño del correo; el detalle
+ * queda en el CSV. La cabecera de cada bloque es una tabla: Gmail no respeta display:flex y el estado tapaba la OC.
  */
 function cutis_enviarCorreoKam_(pedidos, lineasPorPedido, idPorPedido, kam, configCli) {
   if (!kam.correo) throw new Error("La KAM de Cutis no tiene correo en Asignacion_KAM.");
   const pesos = n => "$" + Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-  const productos = {};
-  let filasPuntos = "";
-  let totalOk = 0, totalBo = 0;
+  const totalPosiciones = pedidos.reduce((n, p) => n + (lineasPorPedido[p.Pedido_ID] || []).length, 0);
+  const resumenSolo = totalPosiciones > CUTIS_MAX_PRODUCTOS_DETALLE_CORREO;
+  const etiqueta = (fondo, color, borde, texto) => `<span style="background-color: ${fondo}; color: ${color}; border: 1px solid ${borde}; padding: 3px 10px; border-radius: 9999px; font-size: 11px; font-weight: bold; white-space: nowrap;">${texto}</span>`;
+  const okBadge = '<span style="background-color: #D1FAE5; color: #059669; padding: 2px 8px; border-radius: 9999px; font-size: 10px; font-weight: bold; white-space: nowrap;">✅ OK</span>';
+  const boBadge = '<span style="background-color: #FEF3C7; color: #D97706; padding: 2px 8px; border-radius: 9999px; font-size: 10px; font-weight: bold; white-space: nowrap;">⚠️ Back Order</span>';
 
+  let totalOk = 0, totalBo = 0, totalUd = 0;
+  let bloques = "";
   pedidos.forEach(p => {
     const lineas = lineasPorPedido[p.Pedido_ID] || [];
-    const ok = lineas.filter(l => l.material && !l.backOrder).reduce((s, l) => s + l.cantidad * l.precio, 0);
-    const bo = lineas.filter(l => l.material && l.backOrder).reduce((s, l) => s + l.cantidad * l.precio, 0);
-    totalOk += ok; totalBo += bo;
-    filasPuntos += `<tr><td style="padding:4px 6px;">${idPorPedido[p.Pedido_ID]}</td><td style="padding:4px 6px;">${p.OC}</td><td style="padding:4px 6px;">${p.CO} ${p.Punto_Nombre}</td>
-      <td style="padding:4px 6px; text-align:right;">${lineas.reduce((s, l) => s + l.cantidad, 0)}</td><td style="padding:4px 6px; text-align:right;">${pesos(ok)}</td><td style="padding:4px 6px; text-align:right;">${bo > 0 ? pesos(bo) : "-"}</td></tr>`;
-    lineas.forEach(l => {
-      const x = productos[l.ean] || (productos[l.ean] = { descripcion: l.descripcion, material: l.material, cantidad: 0, valor: 0, backOrder: false });
-      x.cantidad += l.cantidad;
-      if (l.material) x.valor += l.cantidad * l.precio;
-      x.backOrder = x.backOrder || l.backOrder;
-    });
+    const noCruzadas = lineas.filter(l => !l.material);
+    const validas = lineas.filter(l => l.material);
+    const ok = validas.filter(l => !l.backOrder).reduce((s, l) => s + l.cantidad * l.precio, 0);
+    const bo = validas.filter(l => l.backOrder).reduce((s, l) => s + l.cantidad * l.precio, 0);
+    const unidades = lineas.reduce((s, l) => s + l.cantidad, 0);
+    totalOk += ok; totalBo += bo; totalUd += unidades;
+
+    const estado = noCruzadas.length > 0 ? etiqueta("#FEE2E2", "#B91C1C", "#FCA5A5", "🚨 EANs No Cruzados")
+      : validas.some(l => l.backOrder) ? etiqueta("#FEF3C7", "#D97706", "#FCD34D", "⚠️ Contiene Back Orders")
+      : etiqueta("#D1FAE5", "#059669", "#6EE7B7", "✅ Completada");
+
+    const alerta = noCruzadas.length === 0 ? "" :
+      `<div style="background-color: #FEF2F2; border: 1px solid #F87171; border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; font-size: 11px; color: #7F1D1D;">
+        <div style="font-weight: bold; color: #991B1B; margin-bottom: 4px;">⚠️ EAN no cruzado: no está en la hoja Productos (va sin material al CSV)</div>
+        ${(resumenSolo ? noCruzadas.slice(0, 10) : noCruzadas).map(l => `<div style="padding: 2px 0;"><strong>${l.descripcion}</strong> <span style="font-family: monospace;">(EAN: ${l.ean})</span> · <strong>${l.cantidad} ud.</strong></div>`).join("")}
+        ${resumenSolo && noCruzadas.length > 10 ? `<div style="padding: 2px 0;">… y ${noCruzadas.length - 10} más (ver el asistente o el CSV).</div>` : ""}
+      </div>`;
+
+    const detalle = resumenSolo
+      ? `<div style="padding: 6px 0; font-size: 12px; color: #4B5563;">${validas.length} posiciones (${validas.filter(l => l.backOrder).length} con back order), ${unidades} unidades en total. El detalle por posición está en el CSV guardado en Drive.</div>`
+      : validas.map(l => `
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-bottom: 1px dashed #F3F4F6; font-size: 12px;"><tr>
+          <td style="padding: 8px 8px 8px 0;"><strong style="color: #111827;">${l.descripcion}</strong><br>
+            <span style="color: #6B7280; font-family: monospace; font-size: 11px;">EAN: ${l.ean} | Material SAP: <b>${l.material}</b> | ${l.cantidad} ud. | Subtotal: <b>${pesos(l.cantidad * l.precio)}</b></span></td>
+          <td style="text-align: right; vertical-align: middle; width: 1%;">${l.backOrder ? boBadge : okBadge}</td>
+        </tr></table>`).join("");
+
+    let valores = `Valor Estimado Facturar (OK): ${pesos(ok)}${bo > 0 ? " | Valor en Back Order: " + pesos(bo) : ""}`;
+    if (noCruzadas.length > 0) {
+      valores += `<br><span style="color: #B91C1C; font-size: 11px;"><strong>Alerta Comercial:</strong> Hay ${noCruzadas.length} ítem(s) con EAN no cruzado.</span>`;
+    }
+
+    bloques += `
+      <div style="background-color: #FAFAFA; border: 1px solid #F3F4F6; border-radius: 8px; padding: 15px; margin-bottom: 15px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-bottom: 1px solid #E5E7EB; margin-bottom: 10px;"><tr>
+          <td style="padding-bottom: 8px; font-size: 14px; color: #111827;"><strong>OC: ${p.OC}</strong> · ${p.CO} ${p.Punto_Nombre}<br>
+            <span style="font-size: 11px; color: #6B7280;">Consecutivo ${idPorPedido[p.Pedido_ID]} · ${unidades} ud.</span></td>
+          <td style="padding-bottom: 8px; text-align: right; vertical-align: top;">${estado}</td>
+        </tr></table>
+        ${alerta}
+        ${detalle}
+        <div style="text-align: right; font-size: 13px; font-weight: bold; margin-top: 10px; color: #111827;">${valores}</div>
+      </div>`;
   });
 
-  const lista = Object.keys(productos).map(ean => Object.assign({ ean: ean }, productos[ean]));
-  const noCruzados = lista.filter(x => !x.material);
-  let html = `
-    <div style="font-family: 'Inter', sans-serif; color: #2B2830; max-width: 680px; margin: 0 auto; padding: 20px; border: 1px solid #E5E7EB; border-radius: 12px;">
+  const html = `
+    <div style="font-family: 'Inter', sans-serif; color: #2B2830; max-width: 640px; margin: 0 auto; padding: 20px; border: 1px solid #E5E7EB; border-radius: 12px;">
       <div style="text-align: center; border-bottom: 2px solid #00A3E0; padding-bottom: 15px; margin-bottom: 20px;">
         <h1 style="color: #2B2830; font-size: 24px; margin: 0; font-weight: 900; letter-spacing: 2px;">ISDIN</h1>
         <p style="color: #0083B8; font-size: 11px; font-weight: 700; margin: 5px 0 0; text-transform: uppercase; letter-spacing: 1px;">Notificación Automática de Órdenes B2B - Cutis (Cross docking)</p>
       </div>
-      <p style="font-size: 14px; color: #4B5563;">Hola <strong>${kam.nombre}</strong>,</p>
-      <p style="font-size: 14px; color: #4B5563;">Se registraron ${pedidos.length} pedidos de <strong>${configCli.NOMBRE_CLIENTE}</strong>, uno por punto de venta.</p>
-      <table style="width: 100%; border-collapse: collapse; font-size: 12px; margin: 10px 0;">
-        <tr style="background: #F3F4F6;"><th style="padding:4px 6px; text-align:left;">Consecutivo</th><th style="padding:4px 6px; text-align:left;">OC</th><th style="padding:4px 6px; text-align:left;">Punto</th><th style="padding:4px 6px; text-align:right;">Ud.</th><th style="padding:4px 6px; text-align:right;">OK</th><th style="padding:4px 6px; text-align:right;">Back order</th></tr>
-        ${filasPuntos}
-      </table>
-      <p style="text-align: right; font-size: 13px; font-weight: bold;">Valor estimado a facturar (OK): ${pesos(totalOk)}${totalBo > 0 ? " · En back order: " + pesos(totalBo) : ""}</p>`;
-
-  if (noCruzados.length > 0) {
-    html += `<div style="background-color: #FEF2F2; border: 1px solid #F87171; border-radius: 8px; padding: 10px; margin: 10px 0; font-size: 11px; color: #7F1D1D;">
-      <strong>⚠️ Productos con EAN no cruzado (no están en Productos; van sin material al CSV):</strong>
-      ${noCruzados.map(x => `<div>${x.descripcion} (EAN: ${x.ean}) · ${x.cantidad} ud. en total</div>`).join("")}
+      <p style="font-size: 14px; line-height: 1.6; color: #4B5563;">Estimado/a <strong>${kam.nombre}</strong>,</p>
+      <p style="font-size: 14px; line-height: 1.6; color: #4B5563;">Te informamos que se registraron ${pedidos.length} pedidos de <strong>${configCli.NOMBRE_CLIENTE}</strong>, uno por punto de venta: ${totalUd} unidades, valor estimado a facturar (OK) <strong>${pesos(totalOk)}</strong>${totalBo > 0 ? " y en back order " + pesos(totalBo) : ""}.</p>
+      <h2 style="font-size: 16px; font-weight: 700; border-bottom: 1px solid #F3F4F6; padding-bottom: 8px; margin-top: 25px; color: #2B2830;">Detalle de Facturación por Orden de Compra</h2>
+      <div style="margin-top: 15px;">${bloques}</div>
+      <p style="font-size: 13px; color: #9CA3AF; margin-top: 25px; border-top: 1px solid #F3F4F6; padding-top: 15px; text-align: center;">Este es un correo automático generado por el Order Hub de ISDIN Colombia. Por favor no responder a este mensaje.</p>
     </div>`;
-  }
-  if (lista.length <= CUTIS_MAX_PRODUCTOS_DETALLE_CORREO) {
-    html += `<h2 style="font-size: 14px; margin-top: 20px;">Detalle por producto (todos los puntos)</h2>`;
-    lista.filter(x => x.material).forEach(x => {
-      const badge = x.backOrder
-        ? '<span style="background-color: #FEF3C7; color: #D97706; padding: 2px 8px; border-radius: 9999px; font-size: 10px; font-weight: bold;">Back Order</span>'
-        : '<span style="background-color: #D1FAE5; color: #059669; padding: 2px 8px; border-radius: 9999px; font-size: 10px; font-weight: bold;">OK</span>';
-      html += `<div style="padding: 5px 0; border-bottom: 1px dashed #F3F4F6; font-size: 12px;"><strong>${x.descripcion}</strong> ${badge}<br>
-        <span style="color: #6B7280; font-family: monospace; font-size: 11px;">EAN: ${x.ean} | Material SAP: <b>${x.material}</b> | ${x.cantidad} ud. | ${pesos(x.valor)}</span></div>`;
-    });
-  } else {
-    html += `<p style="font-size: 12px; color: #4B5563;">${lista.length} productos. El detalle por posición está en el CSV guardado en Drive.</p>`;
-  }
-  html += `<p style="font-size: 12px; color: #9CA3AF; margin-top: 20px; text-align: center;">Correo automático del Order Hub de ISDIN Colombia. Por favor no responder.</p></div>`;
 
   enviarCorreoKam_({
     to: kam.correo,

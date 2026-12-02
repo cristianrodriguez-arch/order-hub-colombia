@@ -757,6 +757,77 @@ function conBloqueoScript_(fn) {
 }
 
 /**
+ * TRAZABILIDAD: columnas W:Z de CONSOLIDADO (las escribe el Order Hub al tomar el pedido; ninguna otra
+ * columna de facturación se toca). W = Fecha OC (la del documento del cliente), X = Fecha cargue (cuando el
+ * archivo se subió a la carpeta de Drive), Y = Fecha toma pedido (cuando se guardó en el Order Hub),
+ * Z = Tomado por (correo de quien lo guardó). La V queda para la marca provisional de CEN.
+ */
+const TRAZABILIDAD_COL_INICIO = 23; // W
+const TRAZABILIDAD_ENCABEZADOS = ["Fecha OC", "Fecha cargue", "Fecha toma pedido", "Tomado por"];
+
+/**
+ * Arma los 4 valores de trazabilidad de un pedido. No lanza errores: un dato que no se pueda leer queda vacío.
+ * @param {*} fechaOc Fecha de la OC (Date, "dd/MM/yyyy", "dd/MM/yyyy HH:mm" o "yyyy-MM-dd").
+ * @param {String} archivoId Id en Drive del archivo original (de ahí sale la fecha de cargue).
+ * @param {Object} cache Objeto compartido entre pedidos del mismo guardado (evita leer el mismo archivo dos veces).
+ * @return {Array} [Fecha OC, Fecha cargue, Fecha toma pedido, Tomado por].
+ */
+function trazabilidadFila_(fechaOc, archivoId, cache) {
+  cache = cache || {};
+  if (!cache.__toma) {
+    cache.__toma = new Date();
+    let usuario = "";
+    try { usuario = Session.getActiveUser().getEmail() || Session.getEffectiveUser().getEmail(); } catch (e) {}
+    cache.__usuario = usuario;
+  }
+  let cargue = "";
+  if (archivoId) {
+    if (!(archivoId in cache)) {
+      try { cache[archivoId] = DriveApp.getFileById(archivoId).getDateCreated(); } catch (e) { cache[archivoId] = ""; }
+    }
+    cargue = cache[archivoId];
+  }
+  return [trazabilidadAFecha_(fechaOc), cargue, cache.__toma, cache.__usuario];
+}
+
+/** Convierte una fecha de los motores a Date (para que la hoja la guarde como fecha); si no la reconoce, la deja igual. */
+function trazabilidadAFecha_(valor) {
+  if (valor instanceof Date) return valor;
+  const s = String(valor || "").trim();
+  let m = s.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})(?:\s+(\d{1,2}):(\d{2}))?/);
+  if (m) return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]), Number(m[4] || 0), Number(m[5] || 0));
+  m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return s;
+}
+
+/** Pone los títulos de W:Z en la fila 3 de CONSOLIDADO si esas celdas están vacías (nunca pisa un título). */
+function trazabilidadEncabezados_(sh) {
+  const enc = sh.getRange(3, TRAZABILIDAD_COL_INICIO, 1, TRAZABILIDAD_ENCABEZADOS.length);
+  if (enc.getValues()[0].every(v => String(v).trim() === "")) enc.setValues([TRAZABILIDAD_ENCABEZADOS]);
+}
+
+/**
+ * Escribe la trazabilidad (W:Z) de filas consecutivas de CONSOLIDADO y pone los títulos en la fila 3 si
+ * están vacíos. Si falla, no deshace el guardado: devuelve el aviso para mostrarlo.
+ * @param {Sheet} sh Hoja CONSOLIDADO.
+ * @param {Number} primeraFila Fila (base 1) del primer pedido.
+ * @param {Array<Array>} valores Una fila por pedido, de trazabilidadFila_.
+ * @return {String} "" si todo salió bien, o el texto del error.
+ */
+function escribirTrazabilidad_(sh, primeraFila, valores) {
+  if (!valores || valores.length === 0) return "";
+  try {
+    trazabilidadEncabezados_(sh);
+    sh.getRange(primeraFila, TRAZABILIDAD_COL_INICIO, valores.length, TRAZABILIDAD_ENCABEZADOS.length).setValues(valores);
+    return "";
+  } catch (e) {
+    console.error("No se pudo escribir la trazabilidad: " + e.message);
+    return "no se pudo escribir la trazabilidad (W:Z): " + e.message;
+  }
+}
+
+/**
  * Lee de CONSOLIDADO la OC y el Sap Id de cada fila registrada. Busca los encabezados por nombre exacto
  * ("Orden De Compra" y "Sap Id") en las primeras 5 filas. No busca por palabras sueltas: la fila de título
  * "PEDIDOS SIN FACTURAR" contiene "PEDIDO" y no es la de encabezados.

@@ -827,8 +827,25 @@ function guardarDefinitivoCEN(paquete) {
       }
 
       // 2. Confirmar: se quita la marca de las filas de esta sesión y se borran las que sobran.
+      //    En la misma escritura se llena la trazabilidad (W:Z): la V (marca) y W:Z son columnas seguidas.
+      //    La "fecha toma pedido" es la de esta confirmación.
       try {
-        aConfirmar.forEach(r => sh.getRange(r.fila, CEN_COL_MARCA).setValue(""));
+        const pedidoPorCombo = {};
+        paquete.pedidos.forEach(p => { pedidoPorCombo[p.Combo_Key] = p; });
+        const cacheTraza = {};
+        const conTraza = r => {
+          const p = pedidoPorCombo[r.combo] || {};
+          return [""].concat(trazabilidadFila_(p.Fecha_Pedido, p.Archivo_Id, cacheTraza));
+        };
+        trazabilidadEncabezados_(sh);
+        const ordenadas = aConfirmar.slice().sort((a, b) => a.fila - b.fila);
+        for (let i = 0; i < ordenadas.length; ) {
+          let j = i;
+          while (j + 1 < ordenadas.length && ordenadas[j + 1].fila === ordenadas[j].fila + 1) j++;
+          const bloque = ordenadas.slice(i, j + 1);
+          sh.getRange(bloque[0].fila, CEN_COL_MARCA, bloque.length, 1 + TRAZABILIDAD_ENCABEZADOS.length).setValues(bloque.map(conTraza));
+          i = j + 1;
+        }
         SpreadsheetApp.flush();
         cen_borrarProvisionales_(sh, paquete.sessionId);
       } catch (errSheets) {

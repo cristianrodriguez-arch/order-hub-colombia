@@ -613,8 +613,9 @@ function falabella_guardarSinBloqueo_(paquete) {
     throw new Error("No se pudo guardar el CSV en Drive (no se registró nada en CONSOLIDADO): " + e.message);
   }
 
+  let primera;
   try {
-    const primera = sh.getLastRow() + 1;
+    primera = sh.getLastRow() + 1;
     sh.getRange(primera, 1, filas.length, filas[0].length).setValues(filas);
     SpreadsheetApp.flush();
   } catch (e) {
@@ -622,7 +623,12 @@ function falabella_guardarSinBloqueo_(paquete) {
     throw new Error("Fallo al escribir en CONSOLIDADO; el CSV se envió a la papelera: " + e.message);
   }
 
+  // Trazabilidad (W:Z): antes de mover los archivos, para leer su fecha de cargue
+  const cacheTraza = {};
+  const avisoTraza = escribirTrazabilidad_(sh, primera, registradosAhora.map(p => trazabilidadFila_(p.Fecha_Pedido, p.Archivo_Id, cacheTraza)));
+
   const avisos = falabella_moverArchivos_(registradosAhora, idPorPedido, configCli);
+  if (avisoTraza) avisos.push(avisoTraza);
 
   if (paquete.notificarKAM !== false) {
     try {

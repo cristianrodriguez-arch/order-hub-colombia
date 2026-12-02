@@ -1055,14 +1055,20 @@ function cmx_guardarDefinitivoSinBloqueo_(paquete) {
     }
 
     // 7. Escribir CONSOLIDADO. Si falla, se retira el CSV para no dejar un archivo huérfano.
+    let primeraFila;
     try {
-      const lastRow = shConsolidado.getLastRow();
-      shConsolidado.getRange(lastRow + 1, 1, filasNuevas.length, filasNuevas[0].length).setValues(filasNuevas);
+      primeraFila = shConsolidado.getLastRow() + 1;
+      shConsolidado.getRange(primeraFila, 1, filasNuevas.length, filasNuevas[0].length).setValues(filasNuevas);
       SpreadsheetApp.flush();
     } catch (errSheets) {
       try { archivoCsv.setTrashed(true); } catch (ignore) {}
       throw new Error("Fallo al escribir en CONSOLIDADO; el CSV se envió a la papelera: " + errSheets.message);
     }
+
+    // 7b. Trazabilidad (W:Z), antes de mover los Excel para leer su fecha de cargue
+    const cacheTraza = {};
+    const avisoTraza = escribirTrazabilidad_(shConsolidado, primeraFila,
+      pedidosRegistrados.map(p => trazabilidadFila_(p.Fecha_Pedido, p.Archivo_Id, cacheTraza)));
 
     // 8. Mover y renombrar cada Excel con el consecutivo de su propia OC. Si un archivo falla, se ignora.
     const folderDestino = DriveApp.getFolderById(configCli.PROCESSED_FOLDER_ID);
@@ -1095,7 +1101,8 @@ function cmx_guardarDefinitivoSinBloqueo_(paquete) {
     return {
       success: true,
       mensaje: `Se han procesado ${filasNuevas.length} pedidos. Consecutivos asignados: ${idsGenerados.join(", ")}` +
-        (avisosArchivos.length > 0 ? ` AVISO: no se pudo mover o renombrar: ${avisosArchivos.join("; ")}` : ""),
+        (avisosArchivos.length > 0 ? ` AVISO: no se pudo mover o renombrar: ${avisosArchivos.join("; ")}` : "") +
+        (avisoTraza ? ` AVISO: ${avisoTraza}` : ""),
       csvData: Utilities.base64Encode(csvData, Utilities.Charset.UTF_8).replace(/[\r\n]/g, ""),
       fileName: fileName
     };
