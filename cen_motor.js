@@ -844,6 +844,7 @@ function guardarDefinitivoCEN(paquete) {
           while (j + 1 < ordenadas.length && ordenadas[j + 1].fila === ordenadas[j].fila + 1) j++;
           const bloque = ordenadas.slice(i, j + 1);
           sh.getRange(bloque[0].fila, CEN_COL_MARCA, bloque.length, 1 + TRAZABILIDAD_ENCABEZADOS.length).setValues(bloque.map(conTraza));
+          trazabilidadFormatos_(sh, bloque[0].fila, bloque.length);
           i = j + 1;
         }
         SpreadsheetApp.flush();

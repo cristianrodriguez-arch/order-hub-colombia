@@ -790,15 +790,25 @@ function trazabilidadFila_(fechaOc, archivoId, cache) {
   return [trazabilidadAFecha_(fechaOc), cargue, cache.__toma, cache.__usuario];
 }
 
-/** Convierte una fecha de los motores a Date (para que la hoja la guarde como fecha); si no la reconoce, la deja igual. */
+/**
+ * Convierte una fecha de los motores a Date (para que la hoja la guarde como fecha); si no la reconoce, la deja igual.
+ * Las fechas sin hora se crean a las 12:00: el script corre en hora de Madrid (appsscript.json) y la hoja en hora
+ * de Colombia, así que la medianoche de Madrid se veía como el día anterior en la hoja (7/10 salía 6/10).
+ */
 function trazabilidadAFecha_(valor) {
   if (valor instanceof Date) return valor;
   const s = String(valor || "").trim();
   let m = s.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})(?:\s+(\d{1,2}):(\d{2}))?/);
-  if (m) return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]), Number(m[4] || 0), Number(m[5] || 0));
+  if (m) return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]), m[4] !== undefined ? Number(m[4]) : 12, Number(m[5] || 0));
   m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12);
   return s;
+}
+
+/** Formato de W:Z: la Fecha OC solo con fecha; cargue y toma con fecha y hora (la hoja mostraba solo la fecha). */
+function trazabilidadFormatos_(sh, primeraFila, numFilas) {
+  sh.getRange(primeraFila, TRAZABILIDAD_COL_INICIO, numFilas, 3)
+    .setNumberFormats(Array.from({ length: numFilas }, () => ["dd/MM/yyyy", "dd/MM/yyyy HH:mm", "dd/MM/yyyy HH:mm"]));
 }
 
 /** Pone los títulos de W:Z en la fila 3 de CONSOLIDADO si esas celdas están vacías (nunca pisa un título). */
@@ -820,6 +830,7 @@ function escribirTrazabilidad_(sh, primeraFila, valores) {
   try {
     trazabilidadEncabezados_(sh);
     sh.getRange(primeraFila, TRAZABILIDAD_COL_INICIO, valores.length, TRAZABILIDAD_ENCABEZADOS.length).setValues(valores);
+    trazabilidadFormatos_(sh, primeraFila, valores.length);
     return "";
   } catch (e) {
     console.error("No se pudo escribir la trazabilidad: " + e.message);
