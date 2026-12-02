@@ -209,7 +209,7 @@ const CONFIG = {
     // por punto de venta (C.O.) con su OC. Cada punto es un pedido. Ver cutis_motor.js.
     // El destino SAP y el nombre de cada punto salen de Destinatarios: Id_origen = SOLICITANTE y Cruce_cliente = C.O.
     "CUTIS": {
-      FOLDER_ID: "", // PENDIENTE: carpeta de producción donde se dejan los Excel de Cutis
+      FOLDER_ID: "1Fa3xLmy4rA9Vz0jpLh835LXtB262CoUS", // carpeta Cutis_sin_procesar
       PROCESSED_FOLDER_ID: "1dMqDRf92i5qgjUnEwvgM7qO1931YUu6z",
       SOLICITANTE: "11026696",
       NOMBRE_CLIENTE: "CUTIS S.A.",
