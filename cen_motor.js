@@ -82,7 +82,9 @@ function preAnalizarCEN() {
     }
 
     // 5. Leer los Excel y armar pedidos y productos.
-    return cen_motorLecturaExcel(archivos, diccBodega, configCli, pedidosProcesados, diccDestinatarios, ss);
+    // Bloqueo de cartera por cliente final: sus OC no se pueden tomar y el Excel se queda en la carpeta (cartera.js)
+    return aplicarBloqueoCartera_(cen_motorLecturaExcel(archivos, diccBodega, configCli, pedidosProcesados, diccDestinatarios, ss),
+      p => p.Solicitante_SAP, p => p.Pedido_ID);
 
   } catch (err) {
     throw new Error("Error en preAnalizarCEN: " + err.message);
@@ -607,6 +609,9 @@ function cenGuardarProvisional(sessionId, conf) {
     const sh = ss.getSheetByName(CONFIG.SHEET_PEDIDOS || "CONSOLIDADO");
     if (!sh) throw new Error("No se encontró la hoja CONSOLIDADO.");
 
+    // Revisión de cartera (por si bloquearon al cliente con el asistente abierto). Lanza error si hay OC no autorizadas.
+    validarCarteraAlGuardar_(conf.pedidos, p => p.Solicitante_SAP, p => p.Pedido_ID);
+
     // Si esta sesión ya registró estas mismas órdenes (p. ej. se reintentó el guardado), se borran antes de escribir.
     // Solo se borran las de este cliente: las de otros clientes de la misma sesión se conservan.
     const combosConf = new Set(conf.pedidos.map(p => `${cen_limpiarOc_(p.Pedido_ID)}_${cen_normalizeKey_(p.Solicitante_SAP)}`));
@@ -827,8 +832,26 @@ function guardarDefinitivoCEN(paquete) {
       }
 
       // 2. Confirmar: se quita la marca de las filas de esta sesión y se borran las que sobran.
+      //    En la misma escritura se llena la trazabilidad (W:Z): la V (marca) y W:Z son columnas seguidas.
+      //    La "fecha toma pedido" es la de esta confirmación.
       try {
-        aConfirmar.forEach(r => sh.getRange(r.fila, CEN_COL_MARCA).setValue(""));
+        const pedidoPorCombo = {};
+        paquete.pedidos.forEach(p => { pedidoPorCombo[p.Combo_Key] = p; });
+        const cacheTraza = {};
+        const conTraza = r => {
+          const p = pedidoPorCombo[r.combo] || {};
+          return [""].concat(trazabilidadFila_(p.Fecha_Pedido, p.Archivo_Id, cacheTraza));
+        };
+        trazabilidadEncabezados_(sh);
+        const ordenadas = aConfirmar.slice().sort((a, b) => a.fila - b.fila);
+        for (let i = 0; i < ordenadas.length; ) {
+          let j = i;
+          while (j + 1 < ordenadas.length && ordenadas[j + 1].fila === ordenadas[j].fila + 1) j++;
+          const bloque = ordenadas.slice(i, j + 1);
+          sh.getRange(bloque[0].fila, CEN_COL_MARCA, bloque.length, 1 + TRAZABILIDAD_ENCABEZADOS.length).setValues(bloque.map(conTraza));
+          trazabilidadFormatos_(sh, bloque[0].fila, bloque.length);
+          i = j + 1;
+        }
         SpreadsheetApp.flush();
         cen_borrarProvisionales_(sh, paquete.sessionId);
       } catch (errSheets) {

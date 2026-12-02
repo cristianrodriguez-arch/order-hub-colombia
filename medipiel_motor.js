@@ -113,7 +113,9 @@ function preAnalizarMEDIPIEL() {
   }
 
   // 6. Leer y analizar cada PDF (ver medipiel_motorLectura).
-  return medipiel_motorLectura(archivos, diccBodega, diccProductos, configCli, pedidosProcesados, diccDestinatarios);
+  // Bloqueo de cartera: las OC de un cliente bloqueado no se muestran (cartera.js)
+  return aplicarBloqueoCartera_(medipiel_motorLectura(archivos, diccBodega, diccProductos, configCli, pedidosProcesados, diccDestinatarios),
+    () => configCli.SOLICITANTE, p => p.Pedido_ID);
 }
 
 /**
@@ -192,6 +194,8 @@ function medipiel_guardarDefinitivoSinBloqueo_(datosFormulario) {
   const configCli = CONFIG.CLIENTES["MEDIPIEL"];
   // Revisión final de duplicados antes de escribir nada
   medipiel_verificarNoRegistradas_(ss, datosFormulario.pedidos.map(p => p.Pedido_ID), configCli.SOLICITANTE);
+  // Revisión de cartera (por si bloquearon al cliente con el asistente abierto). Lanza error si hay OC no autorizadas.
+  validarCarteraAlGuardar_(datosFormulario.pedidos, () => configCli.SOLICITANTE, p => p.Pedido_ID);
 
   // 1. Obtención 100% DESACOPLADA de la información del KAM desde main.js
   const infoKam = typeof obtenerInfoKamPorSolicitante_ === "function" 
@@ -242,6 +246,8 @@ function medipiel_guardarDefinitivoSinBloqueo_(datosFormulario) {
   // 5. Mapeo de datos para CSV y CONSOLIDADO
   const pedidosCsv = [];
   let filasConsolidado = [];
+  const trazasConsolidado = []; // trazabilidad (W:Z), una por fila de filasConsolidado
+  const cacheTraza = {};
   const pedidosValidos = new Set();
   let primerConsecutivoGenerado = null; 
   const mapaNombresArchivos = {}; 
@@ -307,6 +313,7 @@ function medipiel_guardarDefinitivoSinBloqueo_(datosFormulario) {
         mapaNombresArchivos[p.Archivo_ID] = nombreArchivoSap_(`Pedido_${idGenerado}.pdf`);
       }
 
+      trazasConsolidado.push(trazabilidadFila_(medipiel_parseDateEs_(p.Pedido_Fecha) || p.Pedido_Fecha, p.Archivo_ID, cacheTraza));
       filasConsolidado.push(medipiel_createRowArray_(headerMapConsolidado, {
         "Id": idGenerado,
         "Orden De Compra": p.Pedido_ID,
@@ -347,9 +354,11 @@ function medipiel_guardarDefinitivoSinBloqueo_(datosFormulario) {
   }
 
   // 7. Escribir en la hoja CONSOLIDADO. Si falla, se retira el CSV para no dejar un archivo huérfano.
+  let primeraFilaConsolidado = 0;
   try {
     if (filasConsolidado.length > 0) {
-      shConsolidado.getRange(shConsolidado.getLastRow() + 1, 1, filasConsolidado.length, numColsConsolidado).setValues(filasConsolidado);
+      primeraFilaConsolidado = shConsolidado.getLastRow() + 1;
+      shConsolidado.getRange(primeraFilaConsolidado, 1, filasConsolidado.length, numColsConsolidado).setValues(filasConsolidado);
       SpreadsheetApp.flush();
     }
   } catch (errSheets) {
@@ -357,16 +366,22 @@ function medipiel_guardarDefinitivoSinBloqueo_(datosFormulario) {
     throw new Error("Fallo al escribir en la Base de Datos (Consolidado); el CSV se envió a la papelera: " + errSheets.message);
   }
 
+  // 7b. Trazabilidad (W:Z), antes de mover los PDF para leer su fecha de cargue
+  const avisoTraza = primeraFilaConsolidado ? escribirTrazabilidad_(shConsolidado, primeraFilaConsolidado, trazasConsolidado) : "";
+
   // 8. Traslado y renombrado de PDFs procesados en Google Drive
   const folderDestinoId = configCli.PROCESSED_FOLDER_ID;
   const folderOrigenId = configCli.FOLDER_ID;
   const archivosAMover = new Set();
   
-  datosFormulario.pedidos.forEach(p => { 
-    if (pedidosValidos.has(p.Pedido_ID) && p.Archivo_ID) {
-      archivosAMover.add(p.Archivo_ID); 
-    }
-  });
+  // Un PDF es una sola OC: si se tomó (aunque el cliente esté bloqueado y la OC autorizada), se mueve.
+  {
+    datosFormulario.pedidos.forEach(p => {
+      if (pedidosValidos.has(p.Pedido_ID) && p.Archivo_ID) {
+        archivosAMover.add(p.Archivo_ID);
+      }
+    });
+  }
 
   // Por cada PDF válido: moverlo a procesados y renombrarlo.
   archivosAMover.forEach(fileId => {
@@ -547,7 +562,7 @@ function medipiel_guardarDefinitivoSinBloqueo_(datosFormulario) {
   }
 
   return {
-    mensaje: `¡Éxito! Se consolidaron los datos, se guardó el CSV y se notificó al KAM.`,
+    mensaje: `¡Éxito! Se consolidaron los datos, se guardó el CSV y se notificó al KAM.` + (avisoTraza ? ` AVISO: ${avisoTraza}` : ""),
     csvData: Utilities.base64Encode(csvString).replace(/[\r\n]/g, ""), 
     fileName: csvFileName
   };

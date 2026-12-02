@@ -83,6 +83,16 @@ const CONFIG = {
     CORREO_DESTINO: ""
   },
 
+  // CARTERA: clientes bloqueados para despacho. El archivo lo mantiene cartera: una fila por cliente bloqueado
+  // (Estado "Bloqueado", Cuenta = SAP ID); al desbloquearlo lo quitan del archivo. Para dejar pasar una OC de un
+  // cliente bloqueado, cartera escribe en Nota "Autorizar: <OC>, <OC>". SPREADSHEET_ID vacío = leer la hoja
+  // HOJA del libro principal (por ejemplo, si se trae con IMPORTRANGE). Ver bloqueosCartera_ y aplicarBloqueoCartera_.
+  CARTERA: {
+    SPREADSHEET_ID: "17nx_SiaGzlZZhS6TQN-Kn3dyKTBaUS0lJdougu8UwFI",
+    HOJA: "Bloqueos_Despachos",
+    CORREO_ALERTA: "yeiner.chamorro@isdin.com"
+  },
+
   // CLIENTES: un bloque por cliente. FOLDER_ID = carpeta de Drive donde llegan los archivos;
   // PROCESSED_FOLDER_ID = carpeta de archivos ya procesados; SOLICITANTE = ID del cliente en SAP;
   // LISTA_PRECIOS = lista de precios del pedido; SAP = datos fijos del pedido (ver CSV_SAP);
@@ -188,6 +198,23 @@ const CONFIG = {
       NOMBRE_CLIENTE: "FALABELLA DE COLOMBIA SA",
       FILE_QUERY: "mimeType contains 'spreadsheet' or mimeType contains 'excel'",
       LISTA_PRECIOS: "Falabella\nVerite",
+      SAP: {
+        CLASE_PEDIDO: "ZDIR",
+        ORG_VENTAS: "Z011",
+        CANAL: "10",
+        SECTOR: "00"
+      }
+    },
+    // CUTIS: Excel de cross docking que llega por correo ("CROSSDOKING ISDIN - <fecha>.xlsx"), una columna
+    // por punto de venta (C.O.) con su OC. Cada punto es un pedido. Ver cutis_motor.js.
+    // El destino SAP y el nombre de cada punto salen de Destinatarios: Id_origen = SOLICITANTE y Cruce_cliente = C.O.
+    "CUTIS": {
+      FOLDER_ID: "1Fa3xLmy4rA9Vz0jpLh835LXtB262CoUS", // carpeta Cutis_sin_procesar
+      PROCESSED_FOLDER_ID: "1dMqDRf92i5qgjUnEwvgM7qO1931YUu6z",
+      SOLICITANTE: "11026696",
+      NOMBRE_CLIENTE: "CUTIS S.A.",
+      FILE_QUERY: "mimeType contains 'spreadsheet' or mimeType contains 'excel'",
+      LISTA_PRECIOS: "Cutis",
       SAP: {
         CLASE_PEDIDO: "ZDIR",
         ORG_VENTAS: "Z011",
@@ -412,7 +439,7 @@ function contarArchivosPendientes(cliente) {
       if (name.includes("_temp")) continue;
 
       // 3. Para los clientes de Excel (CEN, CMX, FALABELLA), validar estrictamente que sea un Excel válido
-      if (cliente === "CEN" || cliente === "CMX" || cliente === "FALABELLA") {
+      if (cliente === "CEN" || cliente === "CMX" || cliente === "FALABELLA" || cliente === "CUTIS") {
         if (!name.endsWith(".xlsx") && !name.endsWith(".xlsm") && !name.endsWith(".xls")) {
           continue;
         }
@@ -736,6 +763,88 @@ function conBloqueoScript_(fn) {
     return fn();
   } finally {
     lock.releaseLock();
+  }
+}
+
+/**
+ * TRAZABILIDAD: columnas W:Z de CONSOLIDADO (las escribe el Order Hub al tomar el pedido; ninguna otra
+ * columna de facturación se toca). W = Fecha OC (la del documento del cliente), X = Fecha cargue (cuando el
+ * archivo se subió a la carpeta de Drive), Y = Fecha toma pedido (cuando se guardó en el Order Hub),
+ * Z = Tomado por (correo de quien lo guardó). La V queda para la marca provisional de CEN.
+ */
+const TRAZABILIDAD_COL_INICIO = 23; // W
+const TRAZABILIDAD_ENCABEZADOS = ["Fecha OC", "Fecha cargue", "Fecha toma pedido", "Tomado por"];
+
+/**
+ * Arma los 4 valores de trazabilidad de un pedido. No lanza errores: un dato que no se pueda leer queda vacío.
+ * @param {*} fechaOc Fecha de la OC (Date, "dd/MM/yyyy", "dd/MM/yyyy HH:mm" o "yyyy-MM-dd").
+ * @param {String} archivoId Id en Drive del archivo original (de ahí sale la fecha de cargue).
+ * @param {Object} cache Objeto compartido entre pedidos del mismo guardado (evita leer el mismo archivo dos veces).
+ * @return {Array} [Fecha OC, Fecha cargue, Fecha toma pedido, Tomado por].
+ */
+function trazabilidadFila_(fechaOc, archivoId, cache) {
+  cache = cache || {};
+  if (!cache.__toma) {
+    cache.__toma = new Date();
+    let usuario = "";
+    try { usuario = Session.getActiveUser().getEmail() || Session.getEffectiveUser().getEmail(); } catch (e) {}
+    cache.__usuario = usuario;
+  }
+  let cargue = "";
+  if (archivoId) {
+    if (!(archivoId in cache)) {
+      try { cache[archivoId] = DriveApp.getFileById(archivoId).getDateCreated(); } catch (e) { cache[archivoId] = ""; }
+    }
+    cargue = cache[archivoId];
+  }
+  return [trazabilidadAFecha_(fechaOc), cargue, cache.__toma, cache.__usuario];
+}
+
+/**
+ * Convierte una fecha de los motores a Date (para que la hoja la guarde como fecha); si no la reconoce, la deja igual.
+ * Las fechas sin hora se crean a las 12:00: el script corre en hora de Madrid (appsscript.json) y la hoja en hora
+ * de Colombia, así que la medianoche de Madrid se veía como el día anterior en la hoja (7/10 salía 6/10).
+ */
+function trazabilidadAFecha_(valor) {
+  if (valor instanceof Date) return valor;
+  const s = String(valor || "").trim();
+  let m = s.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})(?:\s+(\d{1,2}):(\d{2}))?/);
+  if (m) return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]), m[4] !== undefined ? Number(m[4]) : 12, Number(m[5] || 0));
+  m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12);
+  return s;
+}
+
+/** Formato de W:Z: la Fecha OC solo con fecha; cargue y toma con fecha y hora (la hoja mostraba solo la fecha). */
+function trazabilidadFormatos_(sh, primeraFila, numFilas) {
+  sh.getRange(primeraFila, TRAZABILIDAD_COL_INICIO, numFilas, 3)
+    .setNumberFormats(Array.from({ length: numFilas }, () => ["dd/MM/yyyy", "dd/MM/yyyy HH:mm", "dd/MM/yyyy HH:mm"]));
+}
+
+/** Pone los títulos de W:Z en la fila 3 de CONSOLIDADO si esas celdas están vacías (nunca pisa un título). */
+function trazabilidadEncabezados_(sh) {
+  const enc = sh.getRange(3, TRAZABILIDAD_COL_INICIO, 1, TRAZABILIDAD_ENCABEZADOS.length);
+  if (enc.getValues()[0].every(v => String(v).trim() === "")) enc.setValues([TRAZABILIDAD_ENCABEZADOS]);
+}
+
+/**
+ * Escribe la trazabilidad (W:Z) de filas consecutivas de CONSOLIDADO y pone los títulos en la fila 3 si
+ * están vacíos. Si falla, no deshace el guardado: devuelve el aviso para mostrarlo.
+ * @param {Sheet} sh Hoja CONSOLIDADO.
+ * @param {Number} primeraFila Fila (base 1) del primer pedido.
+ * @param {Array<Array>} valores Una fila por pedido, de trazabilidadFila_.
+ * @return {String} "" si todo salió bien, o el texto del error.
+ */
+function escribirTrazabilidad_(sh, primeraFila, valores) {
+  if (!valores || valores.length === 0) return "";
+  try {
+    trazabilidadEncabezados_(sh);
+    sh.getRange(primeraFila, TRAZABILIDAD_COL_INICIO, valores.length, TRAZABILIDAD_ENCABEZADOS.length).setValues(valores);
+    trazabilidadFormatos_(sh, primeraFila, valores.length);
+    return "";
+  } catch (e) {
+    console.error("No se pudo escribir la trazabilidad: " + e.message);
+    return "no se pudo escribir la trazabilidad (W:Z): " + e.message;
   }
 }
 

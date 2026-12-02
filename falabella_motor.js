@@ -104,12 +104,13 @@ function preAnalizarFALABELLA() {
   });
 
   const resultado = falabella_armarPedidos_(tablas, { registrados, precios, bodega, destinos, configCli });
-  return {
+  // Bloqueo de cartera: las OC de un cliente bloqueado no se muestran (cartera.js)
+  return aplicarBloqueoCartera_({
     pedidosExtraidos: resultado.pedidosExtraidos,
     itemsExtraidos: resultado.itemsExtraidos,
     errores: errores.concat(resultado.errores),
     yaProcesados: resultado.yaProcesados
-  };
+  }, () => configCli.SOLICITANTE, p => p.OC);
 }
 
 /**
@@ -556,6 +557,8 @@ function falabella_guardarSinBloqueo_(paquete) {
   if (repetidos.length > 0) {
     throw new Error("Ya están registrados en CONSOLIDADO, por eso no se guardó nada: " + repetidos.map(p => p.Etiqueta || p.Pedido_ID).join(", ") + ".");
   }
+  // Revisión de cartera (por si bloquearon al cliente con el asistente abierto). Lanza error si hay OC no autorizadas.
+  const retenerPorCartera = validarCarteraAlGuardar_(pedidos, () => configCli.SOLICITANTE, p => p.OC);
 
   const kam = obtenerInfoKamPorSolicitante_(configCli.SOLICITANTE) || { nombre: "SIN KAM", iniciales: "MC", correo: "" };
   const prefijo = kam.iniciales + "-" + String(new Date().getFullYear()).slice(-2);
@@ -613,8 +616,9 @@ function falabella_guardarSinBloqueo_(paquete) {
     throw new Error("No se pudo guardar el CSV en Drive (no se registró nada en CONSOLIDADO): " + e.message);
   }
 
+  let primera;
   try {
-    const primera = sh.getLastRow() + 1;
+    primera = sh.getLastRow() + 1;
     sh.getRange(primera, 1, filas.length, filas[0].length).setValues(filas);
     SpreadsheetApp.flush();
   } catch (e) {
@@ -622,7 +626,16 @@ function falabella_guardarSinBloqueo_(paquete) {
     throw new Error("Fallo al escribir en CONSOLIDADO; el CSV se envió a la papelera: " + e.message);
   }
 
-  const avisos = falabella_moverArchivos_(registradosAhora, idPorPedido, configCli);
+  // Trazabilidad (W:Z): antes de mover los archivos, para leer su fecha de cargue
+  const cacheTraza = {};
+  const avisoTraza = escribirTrazabilidad_(sh, primera, registradosAhora.map(p => trazabilidadFila_(p.Fecha_Pedido, p.Archivo_Id, cacheTraza)));
+
+  // Un Excel de Falabella trae varias OC/locales: si el cliente está bloqueado por cartera (solo se tomaron OC
+  // autorizadas), el archivo se queda en la carpeta para las demás.
+  const avisos = retenerPorCartera
+    ? ["los Excel se quedan en la carpeta porque el cliente está bloqueado por cartera (solo se tomaron OC autorizadas)"]
+    : falabella_moverArchivos_(registradosAhora, idPorPedido, configCli);
+  if (avisoTraza) avisos.push(avisoTraza);
 
   if (paquete.notificarKAM !== false) {
     try {
