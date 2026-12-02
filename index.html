@@ -209,12 +209,72 @@
       verificarTodosPendientes();
     });
 
+    // Bloqueos de cartera por módulo (cartera.js -> estadoCarteraModulos): { MEDIPIEL: {cliente, fecha, mora, saldo, nota, autorizadas} }
+    let bloqueosCartera = {};
+
+    /**
+     * Pide al servidor qué clientes están bloqueados por cartera y pone sus tarjetas en gris con la etiqueta
+     * "Bloqueado por cartera" (o "Bloqueado · OC autorizadas" si cartera autorizó alguna OC).
+     */
+    function cargarEstadoCartera() {
+      google.script.run
+        .withSuccessHandler(res => {
+          bloqueosCartera = (res && res.modulos) || {};
+          // Se limpia lo anterior: un cliente que cartera desbloqueó vuelve a verse normal
+          document.querySelectorAll('.etiqueta-cartera').forEach(e => {
+            const contenido = e.closest('.group').querySelector('[onclick^="abrirModulo"]');
+            if (contenido) contenido.classList.remove('grayscale', 'opacity-50');
+            e.remove();
+          });
+          if (res && res.error) {
+            Swal.fire({ icon: 'warning', title: 'No se pudo consultar cartera', html: `${res.error}<br><br>Al analizar cada cliente se vuelve a revisar.`, confirmButtonColor: '#2B2830' });
+          }
+          Object.keys(bloqueosCartera).forEach(modulo => {
+            const badge = document.getElementById(`badge-${modulo.toLowerCase()}`);
+            const card = badge ? badge.closest('.group') : null;
+            if (!card || card.querySelector('.etiqueta-cartera')) return;
+            const b = bloqueosCartera[modulo];
+            const conAutorizadas = b.autorizadas && b.autorizadas.length > 0;
+            // El gris va en el contenido de la tarjeta, no en la tarjeta, para que la etiqueta roja se vea en color
+            const contenido = card.querySelector('[onclick^="abrirModulo"]');
+            if (contenido) contenido.classList.add('grayscale', 'opacity-50');
+            const etiqueta = document.createElement('div');
+            etiqueta.className = 'etiqueta-cartera absolute top-3 left-3 z-20 text-[10px] font-extrabold uppercase tracking-wide px-2 py-1 rounded-md bg-red-600 text-white shadow-sm';
+            etiqueta.innerText = conAutorizadas ? '🔒 Bloqueado · OC autorizadas' : '🔒 Bloqueado por cartera';
+            card.appendChild(etiqueta);
+          });
+        })
+        .withFailureHandler(err => console.error('Cartera: ' + err.message))
+        .estadoCarteraModulos();
+    }
+
     function volverDashboard() {
       document.querySelectorAll('.modulo-cliente').forEach(m => m.classList.add('hidden'));
       document.getElementById('ui-dashboard').classList.remove('hidden');
     }
 
     function abrirModulo(cliente) {
+      // Cliente bloqueado por cartera: sin OC autorizadas no se abre; con autorizadas se avisa y se deja entrar
+      const b = bloqueosCartera[cliente];
+      if (b) {
+        const detalle = `<div class="text-left text-sm space-y-1">
+            <p><b>${b.cliente}</b> (SAP ${b.cuenta})</p>
+            <p>Bloqueado desde: <b>${b.fecha || '-'}</b></p>
+            <p>Mora: <b>${b.mora !== '' && b.mora !== undefined ? b.mora + ' días' : '-'}</b> · Saldo vencido: <b>${b.saldo || '-'}</b></p>
+            ${b.nota ? `<p>Nota de cartera: ${b.nota}</p>` : ''}
+          </div>`;
+        if (!b.autorizadas || b.autorizadas.length === 0) {
+          Swal.fire({ icon: 'error', title: 'Cliente bloqueado por cartera', html: detalle + '<p class="text-xs text-gray-500 mt-3">No se pueden tomar pedidos de este cliente hasta que cartera lo desbloquee o autorice una OC.</p>', confirmButtonColor: '#2B2830' });
+          return;
+        }
+        Swal.fire({ icon: 'warning', title: 'Cliente bloqueado por cartera', html: detalle + `<p class="text-sm mt-3">Solo se pueden tomar las OC autorizadas: <b>${b.autorizadas.join(', ')}</b></p>`, confirmButtonColor: '#2B2830', confirmButtonText: 'Continuar' })
+          .then(() => abrirModuloSinCartera(cliente));
+        return;
+      }
+      abrirModuloSinCartera(cliente);
+    }
+
+    function abrirModuloSinCartera(cliente) {
       document.getElementById('ui-dashboard').classList.add('hidden');
       if (typeof wizardInit === 'function') {
         wizardInit(cliente);
@@ -259,6 +319,7 @@
 
     function verificarTodosPendientes() {
       ['MEDIPIEL', 'CMX', 'CEN', 'FALABELLA', 'CUTIS'].forEach(cli => verificarPendientes(cli));
+      cargarEstadoCartera(); // también al pulsar "Actualizar Pendientes"
     }
 
     function mostrarError(msg) {

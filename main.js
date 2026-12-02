@@ -83,6 +83,16 @@ const CONFIG = {
     CORREO_DESTINO: ""
   },
 
+  // CARTERA: clientes bloqueados para despacho. El archivo lo mantiene cartera: una fila por cliente bloqueado
+  // (Estado "Bloqueado", Cuenta = SAP ID); al desbloquearlo lo quitan del archivo. Para dejar pasar una OC de un
+  // cliente bloqueado, cartera escribe en Nota "Autorizar: <OC>, <OC>". SPREADSHEET_ID vacío = leer la hoja
+  // HOJA del libro principal (por ejemplo, si se trae con IMPORTRANGE). Ver bloqueosCartera_ y aplicarBloqueoCartera_.
+  CARTERA: {
+    SPREADSHEET_ID: "17nx_SiaGzlZZhS6TQN-Kn3dyKTBaUS0lJdougu8UwFI",
+    HOJA: "Bloqueos_Despachos",
+    CORREO_ALERTA: "yeiner.chamorro@isdin.com"
+  },
+
   // CLIENTES: un bloque por cliente. FOLDER_ID = carpeta de Drive donde llegan los archivos;
   // PROCESSED_FOLDER_ID = carpeta de archivos ya procesados; SOLICITANTE = ID del cliente en SAP;
   // LISTA_PRECIOS = lista de precios del pedido; SAP = datos fijos del pedido (ver CSV_SAP);

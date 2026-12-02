@@ -82,7 +82,9 @@ function preAnalizarCEN() {
     }
 
     // 5. Leer los Excel y armar pedidos y productos.
-    return cen_motorLecturaExcel(archivos, diccBodega, configCli, pedidosProcesados, diccDestinatarios, ss);
+    // Bloqueo de cartera por cliente final: sus OC no se pueden tomar y el Excel se queda en la carpeta (cartera.js)
+    return aplicarBloqueoCartera_(cen_motorLecturaExcel(archivos, diccBodega, configCli, pedidosProcesados, diccDestinatarios, ss),
+      p => p.Solicitante_SAP, p => p.Pedido_ID);
 
   } catch (err) {
     throw new Error("Error en preAnalizarCEN: " + err.message);
@@ -606,6 +608,9 @@ function cenGuardarProvisional(sessionId, conf) {
     const ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
     const sh = ss.getSheetByName(CONFIG.SHEET_PEDIDOS || "CONSOLIDADO");
     if (!sh) throw new Error("No se encontró la hoja CONSOLIDADO.");
+
+    // Revisión de cartera (por si bloquearon al cliente con el asistente abierto). Lanza error si hay OC no autorizadas.
+    validarCarteraAlGuardar_(conf.pedidos, p => p.Solicitante_SAP, p => p.Pedido_ID);
 
     // Si esta sesión ya registró estas mismas órdenes (p. ej. se reintentó el guardado), se borran antes de escribir.
     // Solo se borran las de este cliente: las de otros clientes de la misma sesión se conservan.

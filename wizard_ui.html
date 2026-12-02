@@ -408,11 +408,13 @@
 
     if (!respuesta || !respuesta.pedidosExtraidos || respuesta.pedidosExtraidos.length === 0) {
       if (respuesta && respuesta.errores && respuesta.errores.length > 0) {
+        // Si todo lo que quedó por fuera es por bloqueo de cartera, se dice así (no es un error de lectura)
+        const soloCartera = respuesta.errores.every(e => String(e).startsWith('🔒'));
         Swal.fire({
           icon: 'error',
-          title: 'Error de Lectura en los Archivos',
+          title: soloCartera ? 'Cliente bloqueado por cartera' : 'Error de Lectura en los Archivos',
           html: `
-            <p class="text-xs text-gray-600 mb-3">Se detectaron archivos pero no se pudieron procesar debido a las siguientes causas:</p>
+            <p class="text-xs text-gray-600 mb-3">${soloCartera ? 'No se pueden tomar pedidos de este cliente. Los archivos se quedan en la carpeta y cartera ya recibió la alerta:' : 'Se detectaron archivos pero no se pudieron procesar debido a las siguientes causas:'}</p>
             <div class="text-left text-xs bg-red-50 p-3 rounded-lg border border-red-200 text-red-700 max-h-60 overflow-y-auto font-mono space-y-1">
               ${respuesta.errores.map(e => `<div>• ${e}</div>`).join('')}
             </div>

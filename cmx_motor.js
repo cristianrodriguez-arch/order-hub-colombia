@@ -135,12 +135,13 @@ function preAnalizarCMX() {
       throw new Error("Fallo en la lectura del archivo Excel CMX. Detalle técnico: " + resultado.errores.join(' | '));
     }
 
-    return {
+    // Bloqueo de cartera: las OC de un cliente bloqueado no se muestran (cartera.js)
+    return aplicarBloqueoCartera_({
       pedidosExtraidos: resultado.pedidosExtraidos,
       itemsExtraidos: resultado.itemsExtraidos,
       errores: resultado.errores,
       yaProcesados: resultado.yaProcesados
-    };
+    }, () => configCli.SOLICITANTE, p => p.Pedido_ID);
 
   } catch (err) {
     throw new Error(err.message);
@@ -964,6 +965,10 @@ function cmx_guardarDefinitivoSinBloqueo_(paquete) {
     }
 
     paquete.pedidos = pedidosFiltrados;
+
+    // Revisión de cartera (por si bloquearon al cliente con el asistente abierto). Un Excel de CMX es una sola OC,
+    // así que una OC autorizada se mueve a procesados normalmente.
+    validarCarteraAlGuardar_(paquete.pedidos, () => configCli.SOLICITANTE, p => p.Pedido_ID);
 
     // 4. Prefijo del consecutivo (iniciales KAM + año) y búsqueda del último número usado en CONSOLIDADO.
     const kamInfo = cmx_getKamInitialsAndName_(configCli.SOLICITANTE);

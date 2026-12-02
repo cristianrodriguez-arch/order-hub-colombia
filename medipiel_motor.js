@@ -113,7 +113,9 @@ function preAnalizarMEDIPIEL() {
   }
 
   // 6. Leer y analizar cada PDF (ver medipiel_motorLectura).
-  return medipiel_motorLectura(archivos, diccBodega, diccProductos, configCli, pedidosProcesados, diccDestinatarios);
+  // Bloqueo de cartera: las OC de un cliente bloqueado no se muestran (cartera.js)
+  return aplicarBloqueoCartera_(medipiel_motorLectura(archivos, diccBodega, diccProductos, configCli, pedidosProcesados, diccDestinatarios),
+    () => configCli.SOLICITANTE, p => p.Pedido_ID);
 }
 
 /**
@@ -192,6 +194,8 @@ function medipiel_guardarDefinitivoSinBloqueo_(datosFormulario) {
   const configCli = CONFIG.CLIENTES["MEDIPIEL"];
   // Revisión final de duplicados antes de escribir nada
   medipiel_verificarNoRegistradas_(ss, datosFormulario.pedidos.map(p => p.Pedido_ID), configCli.SOLICITANTE);
+  // Revisión de cartera (por si bloquearon al cliente con el asistente abierto). Lanza error si hay OC no autorizadas.
+  validarCarteraAlGuardar_(datosFormulario.pedidos, () => configCli.SOLICITANTE, p => p.Pedido_ID);
 
   // 1. Obtención 100% DESACOPLADA de la información del KAM desde main.js
   const infoKam = typeof obtenerInfoKamPorSolicitante_ === "function" 
@@ -370,11 +374,14 @@ function medipiel_guardarDefinitivoSinBloqueo_(datosFormulario) {
   const folderOrigenId = configCli.FOLDER_ID;
   const archivosAMover = new Set();
   
-  datosFormulario.pedidos.forEach(p => { 
-    if (pedidosValidos.has(p.Pedido_ID) && p.Archivo_ID) {
-      archivosAMover.add(p.Archivo_ID); 
-    }
-  });
+  // Un PDF es una sola OC: si se tomó (aunque el cliente esté bloqueado y la OC autorizada), se mueve.
+  {
+    datosFormulario.pedidos.forEach(p => {
+      if (pedidosValidos.has(p.Pedido_ID) && p.Archivo_ID) {
+        archivosAMover.add(p.Archivo_ID);
+      }
+    });
+  }
 
   // Por cada PDF válido: moverlo a procesados y renombrarlo.
   archivosAMover.forEach(fileId => {
